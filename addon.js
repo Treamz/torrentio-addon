@@ -2,7 +2,7 @@ const Bottleneck = require('bottleneck');
 const { addonBuilder } = require('stremio-addon-sdk');
 const { Type } = require('./lib/types');
 const { dummyManifest } = require('./lib/manifest');
-const { cacheWrapStream } = require('./lib/cache');
+const { cacheWrapStream, invalidateStreamCache } = require('./lib/cache');
 const { toStreamInfo, applyStaticInfo } = require('./lib/streamInfo');
 const repository = require('./lib/repository');
 const applySorting = require('./lib/sort');
@@ -15,6 +15,15 @@ const CACHE_MAX_AGE_EMPTY = 30 * 60; // 30 minutes
 const STALE_REVALIDATE_AGE = 4 * 60 * 60; // 4 hours
 const STALE_ERROR_AGE = 7 * 24 * 60 * 60; // 7 days
 const ENABLE_ON_DEMAND_SCRAPING = process.env.ENABLE_ON_DEMAND_SCRAPING === 'true';
+// One fill per title per process. A season pack that does not contain the
+// requested episode must not invalidate the cache and start another fill on
+// every refresh.
+const rutrackerFilledAt = new Map();
+const RUTRACKER_FILL_TTL_MS = 6 * 60 * 60 * 1000;
+// Long enough for the index (a few seconds) and a couple of metadata fetches.
+// Stremio caches whatever this request returns, so a fill that only finishes
+// afterwards is invisible until that cache expires.
+const RUTRACKER_FILL_MS = parseInt(process.env.RUTRACKER_FILL_MS || '30000', 10);
 
 const builder = new addonBuilder(dummyManifest());
 const limiter = new Bottleneck({
@@ -97,6 +106,8 @@ async function seriesRecordsHandler(args) {
       // Re-query after scraping
       results = await repository.getImdbIdSeriesEntries(imdbId, season, episode);
     }
+    results = await ensureRutracker(results, imdbId, Type.SERIES, `${imdbId}:${season}:${episode}`,
+        () => repository.getImdbIdSeriesEntries(imdbId, season, episode));
 
     return results;
   } else if (args.id.match(/^kitsu:\d+(?::\d+)?$/i)) {
@@ -124,6 +135,8 @@ async function movieRecordsHandler(args) {
       // Re-query after scraping
       results = await repository.getImdbIdMovieEntries(imdbId);
     }
+    results = await ensureRutracker(results, imdbId, Type.MOVIE, imdbId,
+        () => repository.getImdbIdMovieEntries(imdbId));
 
     return results;
   } else if (args.id.match(/^kitsu:\d+(?::\d+)?$/i)) {
@@ -131,6 +144,37 @@ async function movieRecordsHandler(args) {
   }
   // return Promise.reject(`Unsupported movie id type: ${args.id}`);
   return Promise.resolve([]);
+}
+
+// Other providers already answered. Ask Rutracker too, and wait briefly so this
+// response can include what was saved: Stremio caches the answer it got.
+// A title with no streams at all is handled above and does not reach this.
+async function ensureRutracker(results, imdbId, contentType, cacheId, requery) {
+  if (!ENABLE_ON_DEMAND_SCRAPING || !results || !results.length) {
+    return results;
+  }
+  if (results.some((row) => row.torrent && row.torrent.provider === 'Rutracker')) {
+    return results;
+  }
+  const askedAt = rutrackerFilledAt.get(cacheId);
+  if (askedAt && Date.now() - askedAt < RUTRACKER_FILL_TTL_MS) {
+    return results;
+  }
+  rutrackerFilledAt.set(cacheId, Date.now());
+  const fill = onDemandScraper.scrapeByImdbId(imdbId, contentType, ['Rutracker']);
+  const finished = await Promise.race([
+    fill.then(() => true, () => false),
+    new Promise((resolve) => setTimeout(() => resolve(false), RUTRACKER_FILL_MS))
+  ]);
+  if (!finished) {
+    // The scraper keeps writing after we answer, and the HTTP client reports a
+    // timeout as "found nothing". Drop the cache once more has had time to
+    // land, so the next fetch reads the database instead of this answer.
+    fill.catch((error) => console.warn(`Rutracker fill failed for ${imdbId}:`, error.message));
+    setTimeout(() => invalidateStreamCache(cacheId), 90000);
+    return results;
+  }
+  return requery();
 }
 
 module.exports = builder.getInterface();
