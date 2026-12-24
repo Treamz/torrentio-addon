@@ -214,7 +214,7 @@ function blackListToken(token, mochKey) {
 
 function badTokenStreamResponse(mochKey) {
   return {
-    name: `Torrentio2\n${MOCHS[mochKey].shortName} error`,
+    name: `torrentio-treamz\n${MOCHS[mochKey].shortName} error`,
     title: `Invalid ${MOCHS[mochKey].name} ApiKey/Token!`,
     url: StaticResponse.FAILED_ACCESS
   };
