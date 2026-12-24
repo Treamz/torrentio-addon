@@ -97,6 +97,8 @@ function resolveParameters(req) {
     infoHash: req.params.infoHash.toLowerCase(),
     fileIndex: isNaN(req.params.fileIndex) ? undefined : parseInt(req.params.fileIndex),
     cachedEntryInfo: req.params.cachedEntryInfo,
+    // Torrin picks files by name: its file ids need not be the torrent's indices.
+    filename: req.params.filename,
     ip: getClientIp(req),
     isBrowser: !userAgent.includes('Stremio') && !!userAgentParser(userAgent).browser.name
   };

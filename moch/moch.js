@@ -7,6 +7,7 @@ const debridlink = require('./debridlink');
 const offcloud = require('./offcloud');
 const putio = require('./putio');
 const torbox = require('./torbox');
+const torrin = require('./torrin');
 const StaticResponse = require('./static');
 const { cacheWrapResolvedUrl } = require('../lib/cache');
 const { timeout } = require('../lib/promises');
@@ -57,6 +58,13 @@ const MOCHS = {
     instance: torbox,
     name: 'TorBox',
     shortName: 'TB',
+    catalog: true
+  },
+  torrin: {
+    key: 'torrin',
+    instance: torrin,
+    name: 'Torrin',
+    shortName: 'TR',
     catalog: true
   },
   putio: {
